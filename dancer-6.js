@@ -56,6 +56,7 @@ let network = null;
 
 let flagLearned = 1;
 let allPos;
+let capturePose = null;
 let newDt;
 
 const canvasElement = document.getElementsByClassName('output_canvas')[0];
@@ -1164,7 +1165,16 @@ function updateHiddenLayers() {
 
 // init();
 
+function hasUprightHead(landmarks, leftShoulder, rightShoulder) {
+  const noseY = landmarks?.[0]?.y;
+  const leftY = landmarks?.[leftShoulder]?.y;
+  const rightY = landmarks?.[rightShoulder]?.y;
+  return Number.isFinite(noseY) && Number.isFinite(leftY) && Number.isFinite(rightY)
+    && noseY < Math.min(leftY, rightY);
+}
+
 function onResults(results) {
+    capturePose = null;
     if (!results.poseLandmarks) {
        // console.log('No pose landmarks detected');
         return;
@@ -1224,7 +1234,10 @@ function onResults(results) {
         return;
     }
 
+    const upright = hasUprightHead(sourceLandmarks, 11, 12)
+        && hasUprightHead(results.poseWorldLandmarks, 11, 12);
     allPos = poseCaptureNormalizer.normalize(allPos);
+    if (upright && hasUprightHead(allPos, 1, 2)) capturePose = allPos;
     poseQualityGate.acceptPreviewPose(allPos);
 	
     thisrun++;
@@ -1642,24 +1655,12 @@ function analyzeAudio() {
      //   console.log("Processing audio data from microphone or audio file");
       }
 
-      if (
-        allPos &&
-        allPos.length >= 13 &&
-        allPos[0].y < Math.min(allPos[1].y, allPos[2].y) &&
-        flagLearned === 0 &&
-        lastrun !== thisrun &&
-        isVideo
-      ) {
-		  
-		if( beatFlag == 1)
-		{
-			beatFlag = 0;
-	    
-			lastrun = thisrun;
-
-            recordCapturePose(newDt, allPos, captureX10.checked);
-			
-		 } 
+      if (flagLearned === 0 && isVideo && beatFlag === 1) {
+        beatFlag = 0;
+        if (capturePose && lastrun !== thisrun) {
+          lastrun = thisrun;
+          recordCapturePose(newDt, capturePose, captureX10.checked);
+        }
       }
     }
 
@@ -2254,6 +2255,7 @@ mediaFileInput.addEventListener('change', function(event) {
             console.log("Loading video file:", file.name);
             setHumanSelectorControlsVisible(true);
             resetHumanSelectionState();
+            capturePose = null;
             poseCaptureNormalizer.reset();
             poseQualityGate.reset();
             
@@ -3286,6 +3288,7 @@ window.Dancing5PoseCalibration = {
     quality: poseQualityGate.getState()
   }),
   reset: () => {
+    capturePose = null;
     poseCaptureNormalizer.reset();
     poseQualityGate.reset();
     avatarOutputStabilizer.reset();
@@ -5369,6 +5372,7 @@ document.getElementById('create-train-btn').addEventListener('click', function()
 	  }
 	  
 	  trainingData = [];
+	  capturePose = null;
 	  poseCaptureNormalizer.reset();
 	  poseQualityGate.reset();
 	  document.getElementById('moncount').textContent = '0';

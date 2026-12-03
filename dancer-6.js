@@ -88,10 +88,11 @@ const trainingLog = document.getElementById('training-log');
 
 const MODEL_EXPORT_FORMAT_VERSION = 1;
 const DATASET_EXPORT_FORMAT_VERSION = 1;
-const DEFAULT_DEMO_MODEL_PATH = 'examples/demo-breaker.json';
-const DEFAULT_DEMO_MODEL_NAME = 'demo-breaker.json';
+const DEFAULT_DEMO_MODEL_NAME = 'capture-breaks.json';
+const DEFAULT_DEMO_MODEL_PATH = 'examples/' + DEFAULT_DEMO_MODEL_NAME;
 const EXAMPLE_MODEL_MANIFEST_PATH = 'examples/models.json';
 const EXAMPLE_MODEL_FILES = [
+  DEFAULT_DEMO_MODEL_NAME,
   'demo-breaker.json',
   'demo-disco.json'
 ];
@@ -4075,11 +4076,35 @@ updateAudioInputGain(audioInputGainSlider ? audioInputGainSlider.value : audioIn
 applyVisualSettings(visualSettings);
 hideLoadingSplash();
 
+// A network interpolates positions independently. Rebuild the limb chains
+// along their predicted directions using median length ratios from the captures.
+function articulateRobotPose(pose) {
+  const result = pose.slice();
+  const torso = Math.hypot(...['x', 'y', 'z'].map(axis =>
+    (pose[1][axis] + pose[2][axis] - pose[7][axis] - pose[8][axis]) / 2));
+  if (torso < 0.001) return pose;
+  for (const [parent, child, fraction] of ROBOT_BONES) {
+    const start = pose[parent], end = pose[child];
+    const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
+    const length = Math.hypot(dx, dy, dz);
+    // Retain the direction of a foreshortened or nearly coincident segment.
+    const gain = Math.min(3, torso * fraction / Math.max(length, 0.001));
+    result[child] = { x: result[parent].x + dx * gain,
+      y: result[parent].y + dy * gain, z: result[parent].z + dz * gain };
+  }
+  return result;
+}
+
+const ROBOT_BONES = [
+  [1, 3, 0.48], [2, 4, 0.48], [3, 5, 0.50], [4, 6, 0.50],
+  [7, 9, 0.78], [8, 10, 0.78], [9, 11, 0.73], [10, 12, 0.73]
+];
+
 function drawRobotBoy(poseLandmarks) {
   renderFrameBase(poseLandmarks);
 
-  const lm = poseLandmarks;
-  if (!lm || lm.length < 13) return;
+  if (!poseLandmarks || poseLandmarks.length < 13) return;
+  const lm = flagLearned ? articulateRobotPose(poseLandmarks) : poseLandmarks;
 
   // Remap local indexes
   const NOSE = 0,
@@ -4101,10 +4126,14 @@ function drawRobotBoy(poseLandmarks) {
   const W = stage.width;
   const H = stage.height;
   const stageCenterX = stage.x + W / 2;
-  const stageCenterY = stage.y + H / 2 + getAvatarVerticalOffset(H);
+  // The torso anchor sits above the midpoint of a standing figure.
+  const stageCenterY = stage.y + H * 0.41;
+
+  const pixels = Math.min(H, W * 1.3) * scale;
+  const cz = (lm[LS].z + lm[RS].z + lm[LH].z + lm[RH].z) / 4;
 
   function project3D(x, y, z) {
-    z = z / 2;
+    z -= cz;
 
     const rotX = x * Math.cos(cameraAngleY) - z * Math.sin(cameraAngleY);
     const rotZ = z * Math.cos(cameraAngleY) + x * Math.sin(cameraAngleY);
@@ -4116,6 +4145,7 @@ function drawRobotBoy(poseLandmarks) {
 
     return {
       x: rotX * ps,
+      depth: adjZ,
       y: rotY * ps
     };
   }
@@ -4130,8 +4160,9 @@ function drawRobotBoy(poseLandmarks) {
     const proj = project3D(p.x - cx, p.y - cy, p.z);
 
     return {
-      x: proj.x * W * scale + stageCenterX,
-      y: proj.y * H * scale + stageCenterY
+      depth: proj.depth,
+      x: proj.x * pixels + stageCenterX,
+      y: proj.y * pixels + stageCenterY
     };
   }
 
@@ -4242,21 +4273,16 @@ function drawRobotBoy(poseLandmarks) {
   const p27 = pt(LA);
   const p28 = pt(RA);
 
-  const rawShoulderW = Math.hypot(
-    lm[LS].x - lm[RS].x,
-    lm[LS].y - lm[RS].y
+  // Keep the frame proportional to the rib cage even in a side view.
+  const torsoLength = Math.hypot(
+    (lm[LS].x + lm[RS].x - lm[LH].x - lm[RH].x) / 2,
+    (lm[LS].y + lm[RS].y - lm[LH].y - lm[RH].y) / 2,
+    (lm[LS].z + lm[RS].z - lm[LH].z - lm[RH].z) / 2
   );
-
-  // Dampen shoulder-derived scale so the full avatar size varies less between frames.
-  const dynamicShoulderW = clamp(rawShoulderW * W * scale * 0.75, 45, 180);
-  const shoulderW = clamp(
-    AVATAR_REFERENCE_SHOULDER_WIDTH + (dynamicShoulderW - AVATAR_REFERENCE_SHOULDER_WIDTH) * AVATAR_SIZE_VARIATION_FACTOR,
-    55,
-    145
-  );
+  const shoulderW = clamp(torsoLength * pixels * perspective / viewerDistance * 0.76, 20, 200);
 
   // Robot part sizes
-  const torsoW = clamp(shoulderW * 1.35, 55, 220);
+  const torsoW = clamp(shoulderW * 0.80, 16, 170);
 
   const armW = clamp(shoulderW * 0.28, 12, 42);
   const foreW = clamp(shoulderW * 0.24, 11, 36);
@@ -4290,111 +4316,50 @@ function drawRobotBoy(poseLandmarks) {
     x: (p23.x + p24.x) / 2,
     y: (p23.y + p24.y) / 2
   };
-  const shortenPointFromAnchor = (point, anchor, ratio) => ({
-    x: anchor.x + (point.x - anchor.x) * ratio,
-    y: anchor.y + (point.y - anchor.y) * ratio
-  });
-  const extendPointFromAnchor = (point, anchor, ratio) => ({
-    x: anchor.x + (point.x - anchor.x) * ratio,
-    y: anchor.y + (point.y - anchor.y) * ratio
-  });
-  const p13Render = shortenPointFromAnchor(p13, p11, 0.88);
-  const p14Render = shortenPointFromAnchor(p14, p12, 0.88);
-  const p15Render = shortenPointFromAnchor(p15, p11, 0.88);
-  const p16Render = shortenPointFromAnchor(p16, p12, 0.88);
-  const p25Render = extendPointFromAnchor(p25, p23, 1.12);
-  const p26Render = extendPointFromAnchor(p26, p24, 1.12);
-  const p27Render = extendPointFromAnchor(p27, p23, 1.12);
-  const p28Render = extendPointFromAnchor(p28, p24, 1.12);
+  function extremity(anchor, angle, length, thickness) {
+    canvasCtx.save();
+    canvasCtx.translate(anchor.x, anchor.y);
+    canvasCtx.rotate(angle);
+    canvasCtx.beginPath();
+    canvasCtx.roundRect(-length * 0.22, -thickness / 2, length, thickness, thickness * 0.35);
+    canvasCtx.fillStyle = LIMB;
+    canvasCtx.strokeStyle = DARK;
+    canvasCtx.lineWidth = Math.max(1, thickness * 0.09);
+    canvasCtx.fill();
+    canvasCtx.stroke();
+    canvasCtx.restore();
+  }
 
-  // Torso
-  drawSegment(pSh, pHip, lm[LS], lm[LH], torsoW, TORSO, DARK, 0);
+  function arm(s, e, w, shoulder, elbow, wrist) {
+    drawSegment(shoulder, elbow, lm[s], lm[e], armW, LIMB, DARK);
+    drawSegment(elbow, wrist, lm[e], lm[w], foreW, LIMB, DARK);
+    drawJoint(elbow, jointR * 0.85, JOINT);
+    extremity(wrist, Math.atan2(wrist.y - elbow.y, wrist.x - elbow.x), handW * 0.72, handH);
+  }
 
-  // Shoulders
-  drawSegment(pShoulderLeft, pShoulderRight, lm[LS], lm[RS], torsoW * 0.46, TORSO, DARK, 0);
+  function leg(h, k, a, hip, knee, ankle, outward) {
+    drawSegment(hip, knee, lm[h], lm[k], legW, LIMB, DARK);
+    drawSegment(knee, ankle, lm[k], lm[a], shinW, LIMB, DARK);
+    drawJoint(knee, jointR, JOINT);
+    const shinTilt = Math.atan2(ankle.x - knee.x, ankle.y - knee.y);
+    extremity(ankle, (outward < 0 ? Math.PI : 0) - clamp(shinTilt, -0.85, 0.85) * 0.6,
+      footW * 0.8, footH);
+  }
 
-  // Hips
-  drawSegment(p23, p24, lm[LH], lm[RH], torsoW * 0.6, TORSO, DARK, 0);
-
-  // Legs
-  drawSegment(p23, p25Render, lm[LH], lm[LK], legW, LIMB, DARK, 0.12);
-  drawSegment(p24, p26Render, lm[RH], lm[RK], legW, LIMB, DARK, 0.12);
-
-  drawSegment(p25Render, p27Render, lm[LK], lm[LA], shinW, LIMB, DARK, 0.12);
-  drawSegment(p26Render, p28Render, lm[RK], lm[RA], shinW, LIMB, DARK, 0.12);
-
-  drawJoint(p25Render, jointR, JOINT);
-  drawJoint(p26Render, jointR, JOINT);
-
-  // Feet
-  canvasCtx.beginPath();
-  canvasCtx.roundRect(
-    p27Render.x - footW * 0.25,
-    p27Render.y - footH * 0.5,
-    footW,
-    footH,
-    footH * 0.3
-  );
-  canvasCtx.fillStyle = LIMB;
-  canvasCtx.fill();
-  canvasCtx.strokeStyle = DARK;
-  canvasCtx.lineWidth = clamp(1.5 * (visualSettings.avatarThickness || 1), 1.5, 6);
-  canvasCtx.stroke();
-
-  canvasCtx.beginPath();
-  canvasCtx.roundRect(
-    p28Render.x - footW * 0.75,
-    p28Render.y - footH * 0.5,
-    footW,
-    footH,
-    footH * 0.3
-  );
-  canvasCtx.fillStyle = LIMB;
-  canvasCtx.fill();
-  canvasCtx.strokeStyle = DARK;
-  canvasCtx.lineWidth = clamp(1.5 * (visualSettings.avatarThickness || 1), 1.5, 6);
-  canvasCtx.stroke();
-
-  // Arms are drawn after hips and legs so hands stay visually in front.
-  drawSegment(p11, p13Render, lm[LS], lm[LE], armW, LIMB, DARK, 0.15);
-  drawSegment(p12, p14Render, lm[RS], lm[RE], armW, LIMB, DARK, 0.15);
-
-  drawSegment(p13Render, p15Render, lm[LE], lm[LW], foreW, LIMB, DARK, 0.15);
-  drawSegment(p14Render, p16Render, lm[RE], lm[RW], foreW, LIMB, DARK, 0.15);
-
-  drawJoint(p13Render, jointR, JOINT);
-  drawJoint(p14Render, jointR, JOINT);
-
-  // Hands
-  canvasCtx.beginPath();
-  canvasCtx.roundRect(
-    p15Render.x - handW * 0.5,
-    p15Render.y - handH * 0.5,
-    handW,
-    handH,
-    handH * 0.3
-  );
-  canvasCtx.fillStyle = LIMB;
-  canvasCtx.fill();
-  canvasCtx.strokeStyle = DARK;
-  canvasCtx.lineWidth = clamp(1.5 * (visualSettings.avatarThickness || 1), 1.5, 6);
-  canvasCtx.stroke();
-
-  canvasCtx.beginPath();
-  canvasCtx.roundRect(
-    p16Render.x - handW * 0.5,
-    p16Render.y - handH * 0.5,
-    handW,
-    handH,
-    handH * 0.3
-  );
-  canvasCtx.fillStyle = LIMB;
-  canvasCtx.fill();
-  canvasCtx.strokeStyle = DARK;
-  canvasCtx.lineWidth = clamp(1.5 * (visualSettings.avatarThickness || 1), 1.5, 6);
-  canvasCtx.stroke();
-
-
+  const torsoDepth = (p11.depth + p12.depth + p23.depth + p24.depth) / 4;
+  // MediaPipe uses smaller z for points nearer the viewer.
+  const pieces = [
+    { depth: (p13.depth + p15.depth) / 2, draw: () => arm(LS, LE, LW, p11, p13, p15) },
+    { depth: (p14.depth + p16.depth) / 2, draw: () => arm(RS, RE, RW, p12, p14, p16) },
+    { depth: (p25.depth + p27.depth) / 2, draw: () => leg(LH, LK, LA, p23, p25, p27, Math.sign(p23.x - p24.x)) },
+    { depth: (p26.depth + p28.depth) / 2, draw: () => leg(RH, RK, RA, p24, p26, p28, Math.sign(p24.x - p23.x)) },
+    { depth: torsoDepth, draw() {
+      drawSegment(pSh, pHip, lm[LS], lm[LH], torsoW, TORSO, DARK, 0);
+      drawSegment(pShoulderLeft, pShoulderRight, lm[LS], lm[RS], torsoW * 0.40, TORSO, DARK, 0);
+      drawSegment(p23, p24, lm[LH], lm[RH], torsoW * 0.52, TORSO, DARK, 0);
+    } }
+  ];
+  pieces.sort((first, second) => second.depth - first.depth).forEach(piece => piece.draw());
 
 function drawSkewedRoundBox(x, y, w, h, skew, radius, fill, stroke, lineWidth) {
   const topLeft = { x: x + skew, y: y };
@@ -4436,13 +4401,9 @@ function drawSkewedRoundBox(x, y, w, h, skew, radius, fill, stroke, lineWidth) {
   const nose = lm[NOSE];
   if (!nose) return;
 
-  const nProj = project3D(nose.x - cx, nose.y - cy, nose.z / 4);
-
-  const nX = nProj.x * W * scale + stageCenterX;
-  const nY = nProj.y * H * scale + stageCenterY;
-
+  const { x: nX, y: nY } = pt(NOSE);
   const headSizeScale = getVisualAvatarHeadScale(visualSettings.avatarStyle);
-  const hW = clampHeadWidthForAnchor(shoulderW * 1.35 * headSizeScale, 28, 1.1, nY, 0.62);
+  const hW = clampHeadWidthForAnchor(shoulderW * 0.63 * headSizeScale, 28, 1.1, nY, 0.62);
   const hH = hW * 1.1;
 
   const hX = nX - hW / 2;
@@ -4460,7 +4421,7 @@ const faceSkew = headSkew * 0.55;
 
   const shoulderCenterX = (p11.x + p12.x) / 2;
   const shoulderTopY = Math.min(p11.y, p12.y);
-  const attachedHeadW = clampHeadWidthForAnchor(shoulderW * 1.05 * headSizeScale, 28, 1.08, shoulderTopY, 1.01);
+  const attachedHeadW = clampHeadWidthForAnchor(shoulderW * 0.72 * headSizeScale, 28, 1.08, shoulderTopY, 1.01);
   const attachedHeadH = attachedHeadW * 1.08;
   const attachedHeadX = shoulderCenterX - attachedHeadW / 2;
   const attachedHeadY = shoulderTopY - attachedHeadH * 0.92;
@@ -4792,7 +4753,7 @@ function updateZoom(value) {
 let lastBrainPos = [];
 let nextBrainPos = [];
 let nowBeat = 0;
-let spacer = 0;
+
 
 function applyMotionAmountToPose(poseLandmarks) {
   const factor = getMotionAmountFactor();
@@ -4817,6 +4778,17 @@ function applyMotionAmountToPose(poseLandmarks) {
   }));
 }
 
+
+function displayedModelPose(now) {
+  if (!lastBrainPos.length || !nextBrainPos.length) return nextBrainPos;
+  const phase = clamp((now - nowBeat) / Math.max(1, lastBeat), 0, 1);
+  const t = phase * phase * (3 - 2 * phase);
+  return nextBrainPos.map((end, i) => ({
+    x: lastBrainPos[i].x + (end.x - lastBrainPos[i].x) * t,
+    y: lastBrainPos[i].y + (end.y - lastBrainPos[i].y) * t,
+    z: lastBrainPos[i].z + (end.z - lastBrainPos[i].z) * t
+  }));
+}
 
 function visualize() 
 {
@@ -4856,13 +4828,14 @@ function visualize()
       return;
     }
 
-    spacer++;
+
 
     if (beatFlag == 1)
     {
       beatFlag = 0; 
-      nowBeat = performance.now();
-      lastBrainPos = nextBrainPos;
+      const beatTime = performance.now();
+      lastBrainPos = displayedModelPose(beatTime);
+      nowBeat = beatTime;
 
       let res = network.run(newDt);
       let brainPos = [];
@@ -4878,32 +4851,8 @@ function visualize()
 
       nextBrainPos = avatarOutputStabilizer.stabilize(applyMotionAmountToPose(brainPos));			
     }
-    else if (spacer > 5)
-    {
-      spacer = 0;
-
-      if (lastBeat == 0) lastBeat = 1;
-
-      let done = performance.now() - nowBeat;
-      done = Math.min(done, lastBeat);
-
-      let brainPos = [];	
-
-      if (lastBrainPos.length && nextBrainPos.length)
-      {	
-        let t = done / lastBeat; 		
-
-        for (let i = 0; i < nextBrainPos.length; i++) {
-          brainPos.push({
-            x: lastBrainPos[i].x * (1 - t) + nextBrainPos[i].x * t,
-            y: lastBrainPos[i].y * (1 - t) + nextBrainPos[i].y * t,
-            z: lastBrainPos[i].z * (1 - t) + nextBrainPos[i].z * t
-          });
-        }		
-
-        drawBoy(brainPos);				
-      }	
-    }
+    const pose = displayedModelPose(performance.now());
+    if (pose.length) drawBoy(pose);
   }
 }
 
@@ -5151,6 +5100,16 @@ async function populateModels() {
 		}
 
 		const lastSession = await readSettingsRecord(LAST_SESSION_SETTINGS_NAME);
+		const defaultDemoExists = models.some(model => model.name === DEFAULT_DEMO_MODEL_NAME);
+		if (defaultDemoExists) {
+			selecto.value = DEFAULT_DEMO_MODEL_NAME;
+			await loadModel(DEFAULT_DEMO_MODEL_NAME);
+			if (lastSession?.modelName === DEFAULT_DEMO_MODEL_NAME && lastSession.settings) {
+				applySettingsSnapshot(lastSession.settings);
+			}
+			return;
+		}
+
 		const lastSessionModelName = lastSession && lastSession.modelName ? lastSession.modelName : null;
 		const lastModelName = shareState ? null : (lastSessionModelName || getLastModelName());
 		const lastModelExists = lastModelName && models.some(model => model.name === lastModelName);
@@ -5168,12 +5127,6 @@ async function populateModels() {
 			applySettingsSnapshot(lastSession.settings);
 		}
 
-		const defaultDemoExists = models.some(model => model.name === DEFAULT_DEMO_MODEL_NAME);
-		if (defaultDemoExists) {
-			selecto.value = DEFAULT_DEMO_MODEL_NAME;
-			await loadModel(DEFAULT_DEMO_MODEL_NAME);
-			return;
-		}
 
 		const defaultModel = getMostRecentModelRecord(models) || models[0];
 		if (defaultModel && defaultModel.name) {

@@ -22,3 +22,9 @@
 .training-target { color: #729181; }
 .training-fallback { padding: 40px 10px; color: #8dffbb; font-size: 13px; }
 @media (max-width: 520px) { .training-card { padding: 18px; } .training-heading { align-items: flex-start; flex-direction: column; gap: 4px; } .training-model { margin-top: 16px; } }
+
+.training-run-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.training-clock { color: #c2ffdb; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
+.training-stop { background: #14251c; color: #c2ffdb; border: 1px solid #56ab7b; border-radius: 6px; padding: 6px 12px; font: inherit; font-size: 12px; cursor: pointer; }
+.training-stop:focus-visible { outline: 2px solid #8dffbb; outline-offset: 3px; }
+.training-stop:disabled { opacity: .5; cursor: default; }

@@ -32,8 +32,6 @@ function createTrainingChart(canvas, maxIterations) {
     });
     ctx.shadowBlur = 0;
     label('NEURAL MOTION / ERROR TRACE', 28, 38, '#7ea995', 15);
-    const seconds = Math.floor(elapsed);
-    label(`ELAPSED ${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`, width - 260, 38, '#c2ffdb', 18);
     // Plot genuine callback measurements; no simulated training progress.
     if (points.length) {
       const minLog = Math.min(...points.map(p => Math.log10(Math.max(p.error, 1e-10))));

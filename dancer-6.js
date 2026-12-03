@@ -4985,9 +4985,10 @@ async function learn() {
   let worker;
   trainingInProgress = true;
   try {
-    TrainingOverlay.open({ name: currentModelName, samples: trainingData.length,
-      iterations: options.iterations, target: options.errorThresh });
     worker = new Worker('training-worker.js');
+    TrainingOverlay.open({ name: currentModelName, samples: trainingData.length,
+      iterations: options.iterations, target: options.errorThresh, durationMs: options.timeout,
+      onStop: () => worker.postMessage({ type: 'stop' }) });
     const completed = await new Promise((resolve, reject) => {
       worker.onerror = event => reject(new Error(event.message || 'Training worker failed to start.'));
       worker.onmessageerror = () => reject(new Error('Could not read the training result.'));
@@ -5012,7 +5013,7 @@ async function learn() {
     flagLearned = 1;
     document.getElementById('checklearn').checked = false;
     document.getElementById('monerror').textContent = completed.result.error.toFixed(8);
-    TrainingOverlay.finish(completed.result);
+    TrainingOverlay.finish(completed.result, completed.stopped);
   } catch (error) {
     TrainingOverlay.close();
     setModelJsonStatus('Training failed: ' + error.message, true);

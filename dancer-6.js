@@ -131,6 +131,7 @@ const EXAMPLE_MODEL_MANIFEST_PATH = 'examples/models.json';
 const EXAMPLE_MODEL_FILES = [
   DEFAULT_DEMO_MODEL_NAME,
   'capture-breaks-ii.json',
+  'capture-breaks-iii.json',
   'demo-breaker.json',
   'demo-disco.json'
 ];
@@ -993,28 +994,46 @@ function updateValidationSelection(event) {
 var trainSelect = document.getElementById('train-select');
 trainSelect.addEventListener('change', updateDataSelection);
 
-const captureBreaksDataId = 'builtin:capture-breaks-ii';
+const bundledDatasets = new Map([
+  ['builtin:capture-breaks-ii', { name: 'Capture Breaks II', count: 10000, file: 'capture-breaks-ii.dataset.json' }],
+  ['builtin:capture-breaks-iii', { name: 'Capture Breaks III', count: 18280, file: 'capture-breaks-iii.dataset.json' }]
+]);
 
+let pendingDatasetRequest = null;
 async function updateDataSelection() {
   const selected = trainSelect.value;
-  if (selected === captureBreaksDataId) {
-    try {
-      const response = await fetch('datasets/capture-breaks-ii.dataset.json');
-      if (!response.ok) throw new Error('HTTP ' + response.status);
-      const exported = await response.json();
-      if (trainSelect.value !== selected) return;
-      validateDatasetExport(exported);
-      trainingData = exported.dataset.data;
-      dataName = exported.dataset.name;
-      document.getElementById('moncount').textContent = String(trainingData.length);
-    } catch (error) {
-      if (trainSelect.value !== selected) return;
-      trainSelect.selectedIndex = -1;
-      setDatasetJsonStatus('Could not load Capture Breaks II: ' + error.message, true);
-    }
+  pendingDatasetRequest?.abort();
+  pendingDatasetRequest = null;
+  trainModelBtn.disabled = false;
+  const entry = bundledDatasets.get(selected);
+  if (!entry) {
+    if (!selected.startsWith('new:')) loadTrainData(selected);
     return;
   }
-  if (!selected.startsWith('new:')) loadTrainData(selected);
+  const request = new AbortController();
+  pendingDatasetRequest = request;
+  trainModelBtn.disabled = true;
+  setDatasetJsonStatus('Loading ' + entry.name + '…', false);
+  try {
+    const response = await fetch('datasets/' + entry.file, { signal: request.signal });
+    if (!response.ok) throw new Error('HTTP ' + response.status);
+    const exported = await response.json();
+    if (trainSelect.value !== selected || request.signal.aborted) return;
+    validateDatasetExport(exported);
+    trainingData = exported.dataset.data;
+    dataName = exported.dataset.name;
+    document.getElementById('moncount').textContent = String(trainingData.length);
+    setDatasetJsonStatus('Loaded ' + entry.name + ' · ' + trainingData.length.toLocaleString() + ' examples', false);
+  } catch (error) {
+    if (trainSelect.value !== selected || request.signal.aborted) return;
+    trainSelect.selectedIndex = -1;
+    setDatasetJsonStatus('Could not load ' + entry.name + ': ' + error.message, true);
+  } finally {
+    if (pendingDatasetRequest === request) {
+      pendingDatasetRequest = null;
+      trainModelBtn.disabled = false;
+    }
+  }
 }
 
 function loadTrainData(tID) {
@@ -5078,7 +5097,9 @@ function populateDatas(selectedDataId) {
 	const request = objectStore.getAll();
 
 	request.onsuccess = function(event) {
-        selecto.add(new Option('Capture Breaks II (10,000)', captureBreaksDataId));
+        for (const [id, entry] of bundledDatasets) {
+            selecto.add(new Option(entry.name + ' (' + entry.count.toLocaleString('en-US') + ')', id));
+        }
 		const datas = event.target.result;
 		datas.forEach(data => {
 			const option = document.createElement('option');

@@ -1,0 +1,24 @@
+.training-overlay {
+  position: fixed; inset: 0; z-index: 10000; display: grid; place-items: center;
+  padding: 20px; box-sizing: border-box; background: rgba(0, 7, 5, .76);
+  backdrop-filter: blur(9px); -webkit-backdrop-filter: blur(9px);
+}
+.training-card {
+  width: min(760px, 100%); box-sizing: border-box; overflow: hidden;
+  border: 1px solid #369b65; border-radius: 18px; padding: 28px;
+  background: radial-gradient(ellipse at 30% 0, #103b2d 0, #07150f 48%, #040c09 100%);
+  box-shadow: 0 0 0 5px #55ff9910, 0 24px 100px #000b, 0 0 70px #32ed7115;
+  color: #d7ffe6; font-family: Monaco, 'Lucida Console', monospace; outline: none;
+}
+.training-heading { display: flex; justify-content: space-between; gap: 16px; align-items: center; }
+.training-eyebrow { color: #7ea995; font-size: 10px; letter-spacing: .2em; }
+.training-heading h2 { margin: 12px 0 8px; font-size: clamp(20px, 4vw, 30px); font-weight: 500; letter-spacing: -.05em; }
+.training-pulse { color: #55ff99; }
+.training-badge { border: 1px solid #55ff9944; background: #55ff9910; padding: 8px 10px; border-radius: 20px; font-size: 9px; color: #8dffbb; letter-spacing: .1em; white-space: nowrap; }
+.training-model { color: #86aa96; font-size: 11px; margin: 8px 0 22px; overflow-wrap: anywhere; }
+.training-chart { display: block; width: 100%; height: auto; border: 1px solid #55ff9920; border-radius: 10px; background: #020a07; }
+.training-footer { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 12px; margin-top: 20px; font-size: 10px; }
+.training-state { color: #8dffbb; }
+.training-target { color: #729181; }
+.training-fallback { padding: 40px 10px; color: #8dffbb; font-size: 13px; }
+@media (max-width: 520px) { .training-card { padding: 18px; } .training-heading { align-items: flex-start; flex-direction: column; gap: 4px; } .training-model { margin-top: 16px; } }

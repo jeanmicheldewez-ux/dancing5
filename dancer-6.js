@@ -5004,29 +5004,37 @@ async function learn(tt) {
     console.log( currentModelName  );
 	 console.log( learningRate,iterations,errorThresh );
 
-  // Train the model using the current settings
-  const trainingResult = network.train(trainingData, {
-    iterations: iterations,
-    errorThresh: errorThresh,
-    learningRate: learningRate,
-	activation:validation,
-    log: true,
-    logPeriod: 100,
-	callback: (stats) => {
-		console.log(`Iteration: ${stats.iterations}, Error: ${stats.error}`);
-		document.getElementById('monerror').innerText = stats.error.toFixed(8)},
-    callbackPeriod: 10,
-    timeout:  timeLearn * 1000
-  });
+  await window.TrainingOverlay.open({ name: currentModelName, samples: trainingData.length, iterations, target: errorThresh });
+  try {
+    // Train the model using the current settings
+    const trainingResult = network.train(trainingData, {
+      iterations: iterations,
+      errorThresh: errorThresh,
+      learningRate: learningRate,
+    activation:validation,
+      log: true,
+      logPeriod: 100,
+    callback: (stats) => {
+      window.TrainingOverlay.update(stats);
+      console.log(`Iteration: ${stats.iterations}, Error: ${stats.error}`);
+      document.getElementById('monerror').innerText = stats.error.toFixed(8)},
+      callbackPeriod: 10,
+      timeout:  timeLearn * 1000
+    });
 
-  // Update after training
-  const trainedModel = network.toJSON();
-  const modelJsonString = JSON.stringify(trainedModel);
-  // console.log(modelJsonString);
-  console.log(trainingResult);
+    // Update after training
+    const trainedModel = network.toJSON();
+    const modelJsonString = JSON.stringify(trainedModel);
+    // console.log(modelJsonString);
+    console.log(trainingResult);
 
-  flagLearned = 1;
-  document.getElementById('checklearn').checked = false;
+    flagLearned = 1;
+    document.getElementById('checklearn').checked = false;
+    window.TrainingOverlay.finish(trainingResult);
+  } catch (error) {
+    window.TrainingOverlay.close();
+    throw error;
+  }
 }
 
 

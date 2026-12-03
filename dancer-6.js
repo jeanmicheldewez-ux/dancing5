@@ -93,6 +93,7 @@ const DEFAULT_DEMO_MODEL_PATH = 'examples/' + DEFAULT_DEMO_MODEL_NAME;
 const EXAMPLE_MODEL_MANIFEST_PATH = 'examples/models.json';
 const EXAMPLE_MODEL_FILES = [
   DEFAULT_DEMO_MODEL_NAME,
+  'capture-breaks-ii.json',
   'demo-breaker.json',
   'demo-disco.json'
 ];
@@ -1592,7 +1593,8 @@ function analyzeAudio() {
 
       if (
         allPos &&
-        allPos.length !== 0 &&
+        allPos.length >= 13 &&
+        allPos[0].y < Math.min(allPos[1].y, allPos[2].y) &&
         flagLearned === 0 &&
         lastrun !== thisrun &&
         isVideo

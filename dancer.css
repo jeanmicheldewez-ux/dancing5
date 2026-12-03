@@ -668,3 +668,12 @@ hr
         box-sizing: border-box;
     }
 }
+
+
+#model-manager .capture-x10 {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 12px;
+  cursor: pointer;
+}

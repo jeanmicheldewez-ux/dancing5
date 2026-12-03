@@ -15,6 +15,42 @@ let isPlaying = 0;
 
 let trainingData = [];
 
+const captureX10 = document.getElementById('capture-x10');
+const mirroredJoints = [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11];
+const captureYawAngles = [0, -8, -4, 4, 8];
+
+function recordCapturePose(input, pose, multiply) {
+  function add(points, mirrored, yawDegrees) {
+    const output = points.flatMap(({ x, y, z }) => [(x + 1) / 2, y / 3, (z + 5) / 10]);
+    trainingData.push({
+      input: input.slice(), output,
+      augmentation: { kind: mirrored || yawDegrees ? 'transformed' : 'original', mirrored, yawDegrees }
+    });
+  }
+
+  add(pose, false, 0);
+  if (multiply) {
+    const hipX = (pose[7].x + pose[8].x) / 2;
+    const hipZ = (pose[7].z + pose[8].z) / 2;
+    for (const mirrored of [false, true]) {
+      for (const degrees of captureYawAngles) {
+        if (!mirrored && degrees === 0) continue;
+        const radians = degrees * Math.PI / 180;
+        const cos = Math.cos(radians), sin = Math.sin(radians);
+        const points = pose.map((_, i) => {
+          const p = pose[mirrored ? mirroredJoints[i] : i];
+          const dx = (p.x - hipX) * (mirrored ? -1 : 1);
+          const dz = p.z - hipZ;
+          return { x: hipX + dx * cos + dz * sin, y: p.y, z: hipZ - dx * sin + dz * cos };
+        });
+        add(points, mirrored, degrees);
+      }
+    }
+  }
+  document.getElementById('moncount').textContent = String(trainingData.length);
+}
+
+
 
 let network = null;
 
@@ -1606,18 +1642,7 @@ function analyzeAudio() {
 	    
 			lastrun = thisrun;
 
-			let newPos = allPos.flatMap((landmark) => [
-			  (landmark.x + 1) / 2,
-			  landmark.y / 3,
-			  (landmark.z + 5) / 10,
-			]);
-
-			trainingData.push({
-			  input: newDt,
-			  output: newPos,
-			});
-
-			document.getElementById("moncount").innerHTML = trainingData.length;
+            recordCapturePose(newDt, allPos, captureX10.checked);
 			
 		 } 
       }
@@ -5373,7 +5398,10 @@ function isValidDatasetFrame(frame) {
 function cloneDatasetFrames(frames) {
   return frames.map(frame => ({
     input: frame.input.slice(),
-    output: frame.output.slice()
+    output: frame.output.slice(),
+    ...(frame.augmentation && { augmentation: { ...frame.augmentation } }),
+    ...(typeof frame.sourceClip === 'string' && { sourceClip: frame.sourceClip }),
+    ...(Number.isInteger(frame.sourceFrame) && { sourceFrame: frame.sourceFrame })
   }));
 }
 

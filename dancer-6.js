@@ -992,15 +992,30 @@ function updateValidationSelection(event) {
 var trainSelect = document.getElementById('train-select');
 trainSelect.addEventListener('change', updateDataSelection);
 
-function updateDataSelection(event) {
-  const selectedData= trainSelect.value;
+const captureBreaksDataId = 'builtin:capture-breaks-ii';
 
-	if (String(selectedData).startsWith('new:')) return;
-    loadTrainData(selectedData);
- 
- }
+async function updateDataSelection() {
+  const selected = trainSelect.value;
+  if (selected === captureBreaksDataId) {
+    try {
+      const response = await fetch('datasets/capture-breaks-ii.dataset.json');
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      const exported = await response.json();
+      if (trainSelect.value !== selected) return;
+      validateDatasetExport(exported);
+      trainingData = exported.dataset.data;
+      dataName = exported.dataset.name;
+      document.getElementById('moncount').textContent = String(trainingData.length);
+    } catch (error) {
+      if (trainSelect.value !== selected) return;
+      trainSelect.selectedIndex = -1;
+      setDatasetJsonStatus('Could not load Capture Breaks II: ' + error.message, true);
+    }
+    return;
+  }
+  if (!selected.startsWith('new:')) loadTrainData(selected);
+}
 
- 
 function loadTrainData(tID) {
 	const trainId = parseInt(tID, 10);
 	if (!Number.isFinite(trainId)) return;
@@ -1010,7 +1025,7 @@ function loadTrainData(tID) {
 
     request.onsuccess = function(event) {
         const data = event.target.result;
-        if (data) {
+        if (data && trainSelect.value === String(trainId)) {
             trainingData = data.data;
 			dataName = data.name;
 			
@@ -4839,23 +4854,10 @@ function visualize()
 
   if (flagLearned == 1 && newDt)
   {
-    if (!network) {
+    if (!network || !network.weights.length) {
       renderIdleVisualFrame();
       return;
     }
-    if (network.weights.length == 0) {
-      if (visualSettings.backgroundMode === 'magic' ||
-          visualSettings.backgroundMode === CAMERA_BACKGROUND_MODE ||
-          visualSettings.avatarStyle === 'magic' ||
-          visualSettings.avatarStyle === 'magic2') {
-        renderIdleVisualFrame();
-        return;
-      }
-      alert("Model not trained ^^");
-      return;
-    }
-
-
 
     if (beatFlag == 1)
     {
@@ -4962,58 +4964,64 @@ function checkLearn(val)
 }
 
 
-// Updated learn function
-async function learn(tt) {
+let trainingInProgress = false;
+
+async function learn() {
+  if (trainingInProgress) return;
   stopVideo();
-    
-	if(trainingData.length < 5){ alert("No datas for traininig model"); return;}
+  if (trainingData.length < 5) { alert('No data for training the model'); return; }
+  if (!network) { setModelJsonStatus('Select or create a model before training.', true); return; }
+  if (!reportDatasetPoseQualityBeforeTraining(trainingData).okToTrain) return;
 
-  const qualityReport = reportDatasetPoseQualityBeforeTraining(trainingData);
-  if (!qualityReport.okToTrain) return;
-	
-  // console.log(network.trainOpts);
- 
-  const learningRate = parseFloat(learningRateInput.value);
-  const iterations = parseInt(iterationsSlider.value, 10);
-  const errorThresh = parseFloat(errorThreshSlider.value);
+  const activeModel = network;
+  const options = {
+    iterations: Number(iterationsSlider.value),
+    errorThresh: Number(errorThreshSlider.value),
+    learningRate: Number(learningRateInput.value),
+    activation: validation,
+    timeout: timeLearn * 1000
+  };
 
-    console.log( currentModelName  );
-	 console.log( learningRate,iterations,errorThresh );
-
-  await window.TrainingOverlay.open({ name: currentModelName, samples: trainingData.length, iterations, target: errorThresh });
+  let worker;
+  trainingInProgress = true;
   try {
-    // Train the model using the current settings
-    const trainingResult = network.train(trainingData, {
-      iterations: iterations,
-      errorThresh: errorThresh,
-      learningRate: learningRate,
-    activation:validation,
-      log: true,
-      logPeriod: 100,
-    callback: (stats) => {
-      window.TrainingOverlay.update(stats);
-      console.log(`Iteration: ${stats.iterations}, Error: ${stats.error}`);
-      document.getElementById('monerror').innerText = stats.error.toFixed(8)},
-      callbackPeriod: 10,
-      timeout:  timeLearn * 1000
+    TrainingOverlay.open({ name: currentModelName, samples: trainingData.length,
+      iterations: options.iterations, target: options.errorThresh });
+    worker = new Worker('training-worker.js');
+    const completed = await new Promise((resolve, reject) => {
+      worker.onerror = event => reject(new Error(event.message || 'Training worker failed to start.'));
+      worker.onmessageerror = () => reject(new Error('Could not read the training result.'));
+      worker.onmessage = ({ data }) => {
+        if (data.type === 'progress') {
+          TrainingOverlay.update(data.stats);
+          document.getElementById('monerror').textContent = data.stats.error.toFixed(8);
+        } else if (data.type === 'complete') resolve(data);
+        else if (data.type === 'error') reject(new Error(data.message));
+      };
+      worker.postMessage({
+        model: activeModel.weights.length ? activeModel.toJSON() : null,
+        networkOptions: activeModel.options,
+        frames: trainingData.map(({ input, output }) => ({ input, output })),
+        options
+      });
     });
-
-    // Update after training
-    const trainedModel = network.toJSON();
-    const modelJsonString = JSON.stringify(trainedModel);
-    // console.log(modelJsonString);
-    console.log(trainingResult);
-
+    if (network !== activeModel) throw new Error('The active model changed during training.');
+    const trained = new brain.NeuralNetwork();
+    trained.fromJSON(completed.model);
+    network = trained;
     flagLearned = 1;
     document.getElementById('checklearn').checked = false;
-    window.TrainingOverlay.finish(trainingResult);
+    document.getElementById('monerror').textContent = completed.result.error.toFixed(8);
+    TrainingOverlay.finish(completed.result);
   } catch (error) {
-    window.TrainingOverlay.close();
-    throw error;
+    TrainingOverlay.close();
+    setModelJsonStatus('Training failed: ' + error.message, true);
+    console.error('Training failed', error);
+  } finally {
+    worker?.terminate();
+    trainingInProgress = false;
   }
 }
-
-
 
    // Initialize IndexedDB/////////////////////////////////
 let db;
@@ -5066,6 +5074,7 @@ function populateDatas(selectedDataId) {
 	const request = objectStore.getAll();
 
 	request.onsuccess = function(event) {
+        selecto.add(new Option('Capture Breaks II (10,000)', captureBreaksDataId));
 		const datas = event.target.result;
 		datas.forEach(data => {
 			const option = document.createElement('option');
@@ -5076,7 +5085,9 @@ function populateDatas(selectedDataId) {
 
 		if (selectedDataId != null) {
 			selecto.value = String(selectedDataId);
-		}
+		} else {
+            selecto.selectedIndex = -1;
+        }
 
 		//document.getElementById('moncount').textContent = datas.length.toString().padStart(3, '0');
 	};
